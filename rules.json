@@ -1,0 +1,20 @@
+{
+  "poll_interval_ms": 3000,
+  "active_poll_interval_ms": 2000,
+  "trigger_processes": ["cs2.exe"],
+  "target_tree_roots": ["Antigravity.exe"],
+  "target_processes": ["vmmem", "vmmemWSL"],
+  "affinity_cores": [10, 11, 12, 13, 14, 15],
+  "cpu_priority": "idle",
+  "io_priority": "very_low",
+  "extra_protected": [],
+  "blackbox": {
+    "enabled": true,
+    "sample_interval_ms": 5000,
+    "cpu_threshold_percent": 10.0,
+    "disk_threshold_mb_s": 30.0,
+    "max_file_kb": 2048,
+    "keep_files": 3,
+    "ignore": []
+  }
+}
