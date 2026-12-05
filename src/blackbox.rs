@@ -61,6 +61,7 @@ struct SystemProcessInformation {
     pagefile_usage: usize,
     peak_pagefile_usage: usize,
     private_page_count: usize,
+    // Windows `ReadTransferCount + WriteTransferCount` accounts for all process I/O (disk, network, devices).
     read_operation_count: u64,
     write_operation_count: u64,
     other_operation_count: u64,
@@ -306,11 +307,11 @@ fn extract_image_name(us: &UNICODE_STRING, base_addr: usize, end_addr: usize) ->
         return String::new();
     }
     let byte_len = us.Length as usize;
-    if byte_len % 2 != 0 {
+    if !byte_len.is_multiple_of(2) {
         return String::new();
     }
     let ptr_addr = us.Buffer as usize;
-    if ptr_addr < base_addr || ptr_addr % align_of::<u16>() != 0 {
+    if ptr_addr < base_addr || !ptr_addr.is_multiple_of(align_of::<u16>()) {
         return String::new();
     }
     let Some(str_end) = ptr_addr.checked_add(byte_len) else {
@@ -334,8 +335,12 @@ fn is_excluded(
     if pid == 0 || exclude_pids.contains(&pid) {
         return true;
     }
-    exclude_names.iter().any(|n| n.eq_ignore_ascii_case(name))
-        || ignore_names.iter().any(|n| n.eq_ignore_ascii_case(name))
+    exclude_names
+        .iter()
+        .any(|n| crate::snapshot::name_matches(name, n))
+        || ignore_names
+            .iter()
+            .any(|n| crate::snapshot::name_matches(name, n))
 }
 
 fn compute_metrics(
@@ -656,17 +661,21 @@ mod tests {
             wSecond: 1,
             wMilliseconds: 123,
         };
-        let mut tzi = TIME_ZONE_INFORMATION::default();
-        tzi.Bias = -180;
-        tzi.StandardBias = 0;
-        tzi.DaylightBias = -60;
+        let tzi = TIME_ZONE_INFORMATION {
+            Bias: -180,
+            StandardBias: 0,
+            DaylightBias: -60,
+            ..Default::default()
+        };
 
         let ts_std = format_timestamp_parts(&st, TIME_ZONE_ID_STANDARD, &tzi);
         assert_eq!(ts_std, "2026-12-05T14:30:01.123+03:00");
 
-        let mut tzi_est = TIME_ZONE_INFORMATION::default();
-        tzi_est.Bias = 300;
-        tzi_est.DaylightBias = -60;
+        let tzi_est = TIME_ZONE_INFORMATION {
+            Bias: 300,
+            DaylightBias: -60,
+            ..Default::default()
+        };
         let ts_edt = format_timestamp_parts(&st, TIME_ZONE_ID_DAYLIGHT, &tzi_est);
         assert_eq!(ts_edt, "2026-12-05T14:30:01.123-04:00");
 
@@ -682,14 +691,15 @@ mod tests {
     fn exclusion_filters_pid_zero_pids_and_case_insensitive_names() {
         let mut exclude_pids = HashSet::new();
         exclude_pids.insert(42);
-        let exclude_names = vec!["CS2.exe".to_string()];
-        let ignore_names = vec!["searchindexer.exe".to_string()];
+        let exclude_names = vec!["CS2".to_string()];
+        let ignore_names = vec!["searchindexer.exe".to_string(), "vmmem".to_string()];
 
         assert!(is_excluded(0, "System Idle Process", &exclude_pids, &exclude_names, &ignore_names));
         assert!(is_excluded(42, "anything.exe", &exclude_pids, &exclude_names, &ignore_names));
         assert!(is_excluded(100, "cs2.exe", &exclude_pids, &exclude_names, &ignore_names));
-        assert!(is_excluded(101, "SearchIndexer.EXE", &exclude_pids, &exclude_names, &ignore_names));
-        assert!(!is_excluded(102, "chrome.exe", &exclude_pids, &exclude_names, &ignore_names));
+        assert!(is_excluded(101, "SearchIndexer", &exclude_pids, &exclude_names, &ignore_names));
+        assert!(is_excluded(102, "VMMEM.EXE", &exclude_pids, &exclude_names, &ignore_names));
+        assert!(!is_excluded(103, "chrome.exe", &exclude_pids, &exclude_names, &ignore_names));
     }
 
     #[test]
