@@ -50,10 +50,6 @@ impl Logger {
         self.logged_error_pids.contains(&pid)
     }
 
-    pub fn clear_pid_errors(&mut self) {
-        self.logged_error_pids.clear();
-    }
-
     pub fn retain_pid_errors<F>(&mut self, mut keep: F)
     where
         F: FnMut(u32) -> bool,

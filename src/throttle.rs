@@ -105,12 +105,15 @@ fn open_target_process(
     }
     let handle = ProcessHandle(raw);
 
-    let Some(live_name) = query_handle_basename(handle.0) else {
-        return Err(ERROR_ACCESS_DENIED);
+    let verified_name = match query_handle_basename(handle.0) {
+        Some(live_name) => {
+            if is_protected(&live_name, cfg) || !name_matches(&live_name, expected_name) {
+                return Err(ERROR_ACCESS_DENIED);
+            }
+            true
+        }
+        None => false,
     };
-    if is_protected(&live_name, cfg) || !name_matches(&live_name, expected_name) {
-        return Err(ERROR_ACCESS_DENIED);
-    }
 
     if let Some(exp_ct) = expected_create_time.filter(|&ct| ct != 0) {
         let Some(actual_ct) = query_handle_create_time(handle.0) else {
@@ -119,6 +122,8 @@ fn open_target_process(
         if actual_ct != exp_ct {
             return Err(ERROR_ACCESS_DENIED);
         }
+    } else if !verified_name {
+        return Err(ERROR_ACCESS_DENIED);
     }
 
     Ok(handle)
@@ -354,10 +359,13 @@ pub fn restore_process(
     let handle = match open_target_process(live_proc.pid, &live_proc.name, expected_ct, cfg) {
         Ok(h) => h,
         Err(err) => {
-            logger.error(&format!(
-                "OpenProcess restore failed for {} (pid={}): win32_err={err}",
-                live_proc.name, live_proc.pid
-            ));
+            logger.error_once_for_pid(
+                live_proc.pid,
+                &format!(
+                    "OpenProcess restore failed for {} (pid={}): win32_err={err}",
+                    live_proc.name, live_proc.pid
+                ),
+            );
             return RestoreOutcome::OpenFailed;
         }
     };

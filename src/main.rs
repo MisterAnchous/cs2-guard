@@ -108,6 +108,7 @@ fn restore_all(
     cfg: &Config,
     logical_cpus: u32,
     self_pid: u32,
+    include_stragglers: bool,
     state: &mut GuardState,
     logger: &mut Logger,
 ) {
@@ -131,12 +132,14 @@ fn restore_all(
     // Also recover any short-lived child processes born after the previous tick that inherited
     // throttled affinity/priority before the game closed.
     let mut straggler_count = 0usize;
-    for target in snapshot::collect_targets(procs, cfg, self_pid) {
-        if state.throttled.contains_key(&target.pid) {
-            continue;
-        }
-        if throttle::restore_inherited_straggler(target, cfg, logical_cpus, logger) {
-            straggler_count += 1;
+    if include_stragglers {
+        for target in snapshot::collect_targets(procs, cfg, self_pid) {
+            if state.throttled.contains_key(&target.pid) {
+                continue;
+            }
+            if throttle::restore_inherited_straggler(target, cfg, logical_cpus, logger) {
+                straggler_count += 1;
+            }
         }
     }
 
@@ -228,7 +231,15 @@ fn main() {
         if !game_active {
             if !state.throttled.is_empty() || state.active {
                 logger.info("restoring leftover state on startup (no trigger active)");
-                restore_all(&procs, &cfg, logical_cpus, self_pid, &mut state, &mut logger);
+                restore_all(
+                    &procs,
+                    &cfg,
+                    logical_cpus,
+                    self_pid,
+                    true,
+                    &mut state,
+                    &mut logger,
+                );
                 if let Err(e) = state.save_atomic(&state_path) {
                     logger.error(&format!("failed to save state.json: {e}"));
                 }
@@ -290,10 +301,11 @@ fn main() {
                             &old_cfg,
                             logical_cpus,
                             self_pid,
+                            true,
                             &mut state,
                             &mut logger,
                         );
-                        logger.clear_pid_errors();
+                        logger.retain_pid_errors(|pid| state.throttled.contains_key(&pid));
                         cfg = new_cfg;
 
                         if snapshot::is_trigger_active(&procs, &cfg) {
@@ -370,23 +382,40 @@ fn main() {
             );
         } else if active && !now_active {
             logger.info("state transition: active -> inactive");
-            restore_all(&procs, &cfg, logical_cpus, self_pid, &mut state, &mut logger);
+            restore_all(
+                &procs,
+                &cfg,
+                logical_cpus,
+                self_pid,
+                true,
+                &mut state,
+                &mut logger,
+            );
             if let Err(e) = state.save_atomic(&state_path) {
                 logger.error(&format!("failed to save state.json: {e}"));
             }
-            logger.clear_pid_errors();
+            logger.retain_pid_errors(|pid| state.throttled.contains_key(&pid));
             blackbox.reset();
             last_blackbox_sample = None;
             active = false;
         } else if !state.throttled.is_empty() || state.active {
             let before_len = state.throttled.len();
             let before_active = state.active;
-            restore_all(&procs, &cfg, logical_cpus, self_pid, &mut state, &mut logger);
+            restore_all(
+                &procs,
+                &cfg,
+                logical_cpus,
+                self_pid,
+                false,
+                &mut state,
+                &mut logger,
+            );
             if state.throttled.len() != before_len || state.active != before_active {
                 if let Err(e) = state.save_atomic(&state_path) {
                     logger.error(&format!("failed to save state.json: {e}"));
                 }
             }
+            logger.retain_pid_errors(|pid| state.throttled.contains_key(&pid));
         }
     }
 }
