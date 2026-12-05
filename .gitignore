@@ -1,3 +1,2 @@
 target/
-dist/logs/
-dist/state.json
+dist/
