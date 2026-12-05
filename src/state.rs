@@ -8,6 +8,8 @@ use std::path::Path;
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct SavedProcState {
     pub pid: u32,
+    #[serde(default)]
+    pub create_time: i64,
     pub name: String,
     pub orig_affinity: Option<usize>,
     pub orig_priority_class: Option<u32>,
@@ -83,6 +85,7 @@ mod tests {
             4242,
             SavedProcState {
                 pid: 4242,
+                create_time: 133_000_000_000_000_000,
                 name: "Antigravity.exe".to_string(),
                 orig_affinity: Some(0xFFFF),
                 orig_priority_class: Some(32),
@@ -95,6 +98,11 @@ mod tests {
 
         let loaded = GuardState::load(&state_path, &mut logger);
         assert_eq!(loaded, state);
+
+        // Legacy state.json without create_time must still deserialize cleanly.
+        let legacy_json = r#"{"active":true,"throttled":{"4242":{"pid":4242,"name":"Antigravity.exe","orig_affinity":65535,"orig_priority_class":32,"orig_io_priority":2}}}"#;
+        let legacy: GuardState = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy.throttled[&4242].create_time, 0);
 
         let _ = fs::remove_dir_all(&dir);
     }
